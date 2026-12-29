@@ -750,36 +750,32 @@ class Supervisor(FromDictMixin):
         return stacks_to_deactivate
 
     def distribute_power(self, P_avail):
-        P_i = np.zeros_like(self.active)
+        """Allocate power to active stacks under the decision controller.
 
-        for i, a in enumerate(self.active):
-            if a:
-                P_i[i] += self.stack_min_power
-                P_avail -= self.stack_min_power
+        Args:
+            P_avail: Available power in watts.
 
-        if (self.even_dist or self.baseline) & (sum(self.active) > 0):
-            P_indv = np.min(
-                [P_avail / sum(self.active), self.stack_rating - self.stack_min_power]
-            )
-            for i, a in enumerate(self.active):
-                if a:
-                    P_i[i] += P_indv
-                    P_avail -= P_indv
+        Returns:
+            Power in watts per stack, with inactive stacks set to zero.
+        """
+        power = np.zeros_like(self.active)
+        active = np.flatnonzero(self.active)
+        if not active.size:
+            return power
+
+        minimum = self.stack_min_power
+        headroom = self.stack_rating - minimum
+        remaining = P_avail - active.size * minimum
+        if self.even_dist or self.baseline:
+            power[active] = minimum + min(remaining / active.size, headroom)
         else:
-            # permute
-            """the way it is right now, the last electrolzyer in the active list will
-            always be the variable one. If we want to use a different one then we can
-            implement a permutation of the active array, run the forloop below then
-            perform the inverse permutation on P_i afterwards"""
+            power[active] = minimum
+            if remaining > 0 and headroom > 0:
+                # Fill stacks in index order. At most one gets a partial share.
+                full, partial = divmod(remaining, headroom)
+                full = int(full)
+                power[active[:full]] = self.stack_rating
+                if full < active.size:
+                    power[active[full]] += partial
 
-            for i, a in enumerate(self.active):
-                if a:
-                    if P_avail >= (self.stack_rating - self.stack_min_power):
-                        P_i[i] += self.stack_rating - self.stack_min_power
-                        P_avail -= self.stack_rating - self.stack_min_power
-                    elif P_avail >= 0:
-                        P_i[i] += P_avail
-                        P_avail -= P_avail
-            # unpermute
-
-        return P_i
+        return power
